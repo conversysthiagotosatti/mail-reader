@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Graph — e-mails</title>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --panel: #1a2332;
+      --border: #2d3a4f;
+      --text: #e7edf5;
+      --muted: #8b9cb3;
+      --accent: #3d8bfd;
+      --err: #ff6b6b;
+      --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+      padding: 1.25rem 1rem 2rem;
+      max-width: 900px;
+      margin-left: auto;
+      margin-right: auto;
+    }
+    h1 { font-size: 1.1rem; margin: 0 0 1rem; font-weight: 600; }
+    button {
+      cursor: pointer;
+      border: none;
+      border-radius: 8px;
+      padding: 0.65rem 1.25rem;
+      font-size: 0.95rem;
+      font-weight: 600;
+      background: var(--accent);
+      color: #fff;
+    }
+    button:hover { filter: brightness(1.08); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    #err {
+      margin-top: 1rem;
+      color: var(--err);
+      font-size: 0.9rem;
+      display: none;
+    }
+    #err.show { display: block; }
+    #box {
+      margin-top: 1.25rem;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1rem;
+      min-height: 4rem;
+    }
+    .msg {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.85rem 1rem;
+      margin-bottom: 1rem;
+      background: #0d1218;
+    }
+    .msg:last-child { margin-bottom: 0; }
+    .row { margin-bottom: 0.65rem; }
+    .row:last-child { margin-bottom: 0; }
+    .k {
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      margin-bottom: 0.2rem;
+    }
+    .v { font-size: 0.9rem; word-break: break-word; }
+    textarea.v {
+      width: 100%;
+      margin-top: 0.25rem;
+      min-height: 7rem;
+      max-height: 22rem;
+      resize: vertical;
+      font-family: var(--mono);
+      font-size: 0.8rem;
+      padding: 0.5rem;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #0a0e14;
+      color: var(--text);
+    }
+    .placeholder { color: var(--muted); font-size: 0.9rem; }
+    .msg-actions { margin-top: 0.75rem; display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+    button.btn-sm { padding: 0.45rem 0.85rem; font-size: 0.8rem; }
+    button.btn-integrate { background: #2563eb; }
+    .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.35rem; }
+    .btn-secondary { background: #2d3a4f; color: var(--text); }
+    .btn-secondary:hover { filter: brightness(1.12); }
+    h2 { font-size: 0.85rem; margin: 1.25rem 0 0.5rem; color: var(--muted); font-weight: 600; }
+    #integrOut {
+      width: 100%;
+      min-height: 8rem;
+      max-height: 16rem;
+      margin-top: 0.5rem;
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      padding: 0.5rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #0a0e14;
+      color: var(--text);
+    }
+  </style>
+</head>
+<body>
+  <h1>Microsoft Graph</h1>
+  <div class="actions">
+    <button type="button" id="btn">Buscar via Graph</button>
+    <button type="button" id="btnIntegr" class="btn-secondary">Criar chamados (Conversys)</button>
+  </div>
+  <p class="placeholder" style="margin-top:0.5rem;font-size:0.8rem">
+    Integração: <code>POST …/api/v1/helpdesk/email-ingest/chamado/</code> com
+    <code>Authorization: Bearer</code> (token de <code>novo_login</code> ou
+    <code>CONVERSYS_ACCESS_TOKEN</code>), <code>CONVERSYS_API_BASE_URL</code>,
+    <code>CONVERSYS_CLIENTE_CONVERSYS_ID</code>, e credenciais
+    <code>CONVERSYS_USERNAME</code> / <code>CONVERSYS_PASSWORD</code> no <code>.env</code>.
+    O solicitante é resolvido no Django (<code>from_email</code> ou utilizador do JWT).
+    Softdesk: por defeito envia-se <code>SOFTDESK_DEFAULT_CATEGORIA_CODIGO=6</code> (ajuste com
+    <code>CONVERSYS_SOFTDESK_DEFAULT_CATEGORIA_CODIGO</code>; <code>0</code> desativa).
+  </p>
+  <p class="placeholder" style="margin-top:0.35rem;font-size:0.8rem">
+    Opcional: <code>CONVERSYS_EMAIL_INGEST_TOKEN</code> (header estático) ou
+    <code>CONVERSYS_DEFAULT_SOLICITANTE_USER_ID</code> para forçar fallback no JSON.
+  </p>
+  <p id="err"></p>
+  <section id="box" aria-live="polite">
+    <p class="placeholder">Os e-mails aparecem aqui após a busca.</p>
+  </section>
+
+  <h2>Resultado — chamados no Conversys</h2>
+  <textarea id="integrOut" readonly spellcheck="false" placeholder='Clique em «Criar chamados (Conversys)» (processa não lidos do Graph).'></textarea>
+
+  <script>
+    const btn = document.getElementById("btn");
+    const btnIntegr = document.getElementById("btnIntegr");
+    const box = document.getElementById("box");
+    const integrOut = document.getElementById("integrOut");
+    const err = document.getElementById("err");
+
+    function setErr(msg) {
+      if (!msg) {
+        err.textContent = "";
+        err.classList.remove("show");
+        return;
+      }
+      err.textContent = msg;
+      err.classList.add("show");
+    }
+
+    function appendIntegrLog(obj) {
+      const cur = integrOut.value.trim();
+      const line = JSON.stringify(obj);
+      integrOut.value = cur ? cur + "\n" + line : line;
+      integrOut.scrollTop = integrOut.scrollHeight;
+    }
+
+    async function integrarUm(messageId, btn) {
+      setErr("");
+      const prev = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "…";
+      let finishedOk = false;
+      try {
+        const r = await fetch("/api/integrar-chamados-conversys/um", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ graph_message_id: messageId }),
+        });
+        const d = await r.json();
+        appendIntegrLog(d);
+        if (d.skipped_config) {
+          setErr(d.error || "Configure CONVERSYS_* no .env.");
+          btn.textContent = prev;
+          return;
+        }
+        if (d.ok) {
+          if (d.motivo === "duplicate") {
+            btn.textContent =
+              d.chamado_id != null ? "Duplicado #" + d.chamado_id : "Já existia";
+          } else {
+            btn.textContent =
+              d.chamado_id != null ? "Chamado #" + d.chamado_id : "Integrado";
+          }
+          btn.classList.remove("btn-integrate");
+          btn.classList.add("btn-secondary");
+          finishedOk = true;
+          return;
+        }
+        if (d.skipped) {
+          btn.textContent = "Já integrado";
+          btn.classList.remove("btn-integrate");
+          btn.classList.add("btn-secondary");
+          finishedOk = true;
+          return;
+        }
+        setErr(d.error || "Falha na integração.");
+        btn.textContent = prev;
+      } catch (e) {
+        appendIntegrLog({ ok: false, error: String(e) });
+        setErr(String(e));
+        btn.textContent = prev;
+      } finally {
+        if (!finishedOk && btn.textContent === "…") btn.textContent = prev;
+        if (!finishedOk) btn.disabled = false;
+      }
+    }
+
+    function row(label, valueEl) {
+      const wrap = document.createElement("div");
+      wrap.className = "row";
+      const k = document.createElement("div");
+      k.className = "k";
+      k.textContent = label;
+      wrap.appendChild(k);
+      wrap.appendChild(valueEl);
+      return wrap;
+    }
+
+    function renderMessages(list) {
+      box.innerHTML = "";
+      if (!list.length) {
+        const p = document.createElement("p");
+        p.className = "placeholder";
+        p.textContent = "Nenhuma mensagem devolvida pela API.";
+        box.appendChild(p);
+        return;
+      }
+      list.forEach((m) => {
+        const art = document.createElement("article");
+        art.className = "msg";
+
+        if (m.id) {
+          const idEl = document.createElement("div");
+          idEl.className = "v";
+          idEl.textContent = m.id;
+          art.appendChild(row("id", idEl));
+        }
+
+        const fromEl = document.createElement("div");
+        fromEl.className = "v";
+        fromEl.textContent = m.from ?? "";
+        art.appendChild(row("from", fromEl));
+
+        const subEl = document.createElement("div");
+        subEl.className = "v";
+        subEl.textContent = m.subject ?? "";
+        art.appendChild(row("subject", subEl));
+
+        const bodyTa = document.createElement("textarea");
+        bodyTa.className = "v";
+        bodyTa.readOnly = true;
+        bodyTa.value = m.body ?? "";
+        art.appendChild(row("body", bodyTa));
+
+        const readEl = document.createElement("div");
+        readEl.className = "v";
+        readEl.textContent = String(m.isRead);
+        art.appendChild(row("isRead", readEl));
+
+        const dtEl = document.createElement("div");
+        dtEl.className = "v";
+        dtEl.textContent = m.receivedDateTime ?? "";
+        art.appendChild(row("receivedDateTime", dtEl));
+
+        if (m.id) {
+          const wrapAct = document.createElement("div");
+          wrapAct.className = "msg-actions";
+          const ib = document.createElement("button");
+          ib.type = "button";
+          ib.className = "btn-sm btn-integrate";
+          ib.textContent = "Integrar no Conversys";
+          ib.addEventListener("click", () => integrarUm(m.id, ib));
+          wrapAct.appendChild(ib);
+          art.appendChild(wrapAct);
+        }
+
+        box.appendChild(art);
+      });
+    }
+
+    btn.addEventListener("click", async () => {
+      setErr("");
+      btn.disabled = true;
+      box.innerHTML = '<p class="placeholder">A buscar…</p>';
+      try {
+        const r = await fetch("/api/graph-mail?top=25");
+        const d = await r.json();
+        if (!d.ok) {
+          box.innerHTML = '<p class="placeholder">Nada a mostrar.</p>';
+          setErr(d.error || "Falha na busca.");
+          return;
+        }
+        renderMessages(d.messages || []);
+      } catch (e) {
+        box.innerHTML = '<p class="placeholder">Erro de rede.</p>';
+        setErr(String(e));
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    btnIntegr.addEventListener("click", async () => {
+      setErr("");
+      btnIntegr.disabled = true;
+      integrOut.value = "A processar…";
+      try {
+        const r = await fetch("/api/integrar-chamados-conversys?top=15", { method: "POST" });
+        const d = await r.json();
+        integrOut.value = JSON.stringify(d, null, 2);
+        if (!d.ok && d.error) setErr(d.error);
+        else if (d.skipped_config) setErr(d.error || "Config incompleta.");
+      } catch (e) {
+        integrOut.value = "";
+        setErr(String(e));
+      } finally {
+        btnIntegr.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

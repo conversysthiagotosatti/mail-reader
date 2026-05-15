@@ -1,0 +1,10 @@
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+logs/*.log
+data/processed_hashes.txt
+data/settings.json
+data/runtime_status.json
